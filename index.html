@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vrolijk Kerstfeest</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: #0b1226;
+      color: #f5e8d7;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: Georgia, "Times New Roman", serif;
+      padding: 12px;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: #0b1226;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    canvas {
+      width: 100%;
+      max-width: 480px;
+      height: auto;
+      aspect-ratio: 480 / 540;
+      display: block;
+      background: #0b1226;
+    }
+    .title {
+      font-size: clamp(20px, 5.5vw, 28px);
+      font-weight: bold;
+      color: #ffd678;
+      margin-top: 6px;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.2s linear;
+    }
+    .msg {
+      font-size: clamp(12px, 3.4vw, 15px);
+      line-height: 1.45;
+      color: #f5e8d7;
+      text-align: center;
+      margin-top: 6px;
+      padding: 0 10px;
+      white-space: pre-line;
+      opacity: 0;
+      transition: opacity 0.2s linear;
+    }
+    .btn {
+      margin-top: 12px;
+      margin-bottom: 10px;
+      background: #b3202a;
+      color: #fff;
+      border: none;
+      padding: 8px 18px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+    .btn:active { background: #d93a46; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <canvas id="scene" width="480" height="540"></canvas>
+    <div id="titleEl" class="title">Vrolijk Kerstfeest!</div>
+    <div id="msgEl" class="msg">Ik wens jou en iedereen om je heen warme dagen,
+gezellige momenten en een heel gelukkig nieuwjaar.</div>
+    <button id="replayBtn" class="btn" type="button">Opnieuw afspelen</button>
+  </div>
+
+  <script>
+    const W = 480, H = 540;
+    const SCALE = 58.0;
+    const CAM_DIST = 14.0;
+    const TILT = 13 * Math.PI / 180;
+    const SPIN = 0.38;
+    const CY = H * 0.48;
+    const CENTER = [0.0, 0.45, 0.0];
+
+    const APPEAR = 0.5;
+    const BASE_Y = -2.2;
+    const R_PED = 3.2;
+    const STAR_Y = 3.05;
+    const T_END = 14.6;
+
+    const TL = {
+      base:   [0.5, 1.6],
+      trunk:  [1.4, 1.9],
+      tree:   [1.7, 4.8],
+      star:   [4.9, 5.7],
+      ribbon: [5.8, 8.8],
+      balls:  [8.9, 11.4],
+      gifts:  [11.6, 14.0],
+    };
+
+    const RED    = [0.80, 0.05, 0.08];
+    const GOLD   = [0.95, 0.75, 0.22];
+    const SILVER = [0.80, 0.84, 0.92];
+    const BLUE   = [0.10, 0.28, 0.85];
+    const GREEN  = [0.05, 0.50, 0.20];
+    const PURPLE = [0.50, 0.15, 0.70];
+    const PINK   = [0.95, 0.40, 0.62];
+
+    const GIFTS = [
+      [-35, 2.50, [0.42, 0.32, 0.42],  20, RED, GOLD],
+      [ 15, 2.55, [0.36, 0.46, 0.36], -15, BLUE, SILVER],
+      [ 70, 2.45, [0.50, 0.30, 0.34],  35, GREEN, RED],
+      [130, 2.50, [0.34, 0.36, 0.34],   5, PURPLE, GOLD],
+      [185, 2.45, [0.45, 0.38, 0.45], -25, [0.90, 0.60, 0.10], RED],
+      [235, 2.50, [0.30, 0.28, 0.30],  40, PINK, SILVER],
+    ];
+
+    const TIERS = [
+      [-1.75, -0.05, 1.85],
+      [-0.95,  0.75, 1.50],
+      [-0.20,  1.45, 1.15],
+      [ 0.55,  2.10, 0.85],
+      [ 1.25,  2.75, 0.58],
+    ];
+
+    const BALL_COLORS = [
+      [0.90, 0.05, 0.10], [0.95, 0.75, 0.20], [0.10, 0.35, 0.90],
+      [0.85, 0.87, 0.95], [0.60, 0.15, 0.75], [0.95, 0.35, 0.60],
+      [0.10, 0.75, 0.70],
+    ];
+
+    // Deterministische PRNG (mulberry32)
+    function makeRng(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rng = makeRng(7);
+    function randRange(lo, hi) { return lo + (hi - lo) * rng(); }
+    function randNorm() {
+      const u = Math.max(1e-7, rng()), v = rng();
+      return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    }
+
+    function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+    function smoothstep(a, b, x) {
+      const t = clamp01((x - a) / (b - a));
+      return t * t * (3 - 2 * t);
+    }
+    function easeBack(x) {
+      const c1 = 1.2, c3 = c1 + 1.0;
+      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+    }
+    function norm3(x, y, z) {
+      const l = Math.hypot(x, y, z) || 1e-9;
+      return [x / l, y / l, z / l];
+    }
+
+    function rotYMat(a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [c, 0, s, 0, 1, 0, -s, 0, c];
+    }
+    function rotXMat(a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [1, 0, 0, 0, c, -s, 0, s, c];
+    }
+    function rotZMat(a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [c, -s, 0, s, c, 0, 0, 0, 1];
+    }
+    function mulMat3(A, B) {
+      const out = new Array(9);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          out[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+        }
+      }
+      return out;
+    }
+    function mulMatVec(M, v) {
+      return [
+        M[0] * v[0] + M[1] * v[1] + M[2] * v[2],
+        M[3] * v[0] + M[4] * v[1] + M[5] * v[2],
+        M[6] * v[0] + M[7] * v[1] + M[8] * v[2],
+      ];
+    }
+
+    function tierPoint(y0, y1, r, u, th) {
+      const h = y1 - y0;
+      const wave = Math.cos(11 * th + 0.7 * y0);
+      const R = r * (1 - u) * (1 + 0.09 * wave);
+      const droop = 0.10 * (1 + wave) * (1 - u) * (1 - u);
+      const y = y0 + h * u - droop;
+      const pos = [R * Math.cos(th), y, R * Math.sin(th)];
+      const nrm = norm3(h * Math.cos(th), r, h * Math.sin(th));
+      return [pos, nrm];
+    }
+
+    function randomTreeSpot(uLo, uHi) {
+      const radii = TIERS.map(t => t[2]);
+      const sum = radii.reduce((a, b) => a + b, 0);
+      let pick = rng() * sum, idx = 0;
+      for (let i = 0; i < radii.length; i++) {
+        pick -= radii[i];
+        if (pick <= 0) { idx = i; break; }
+      }
+      const [y0, y1, r] = TIERS[idx];
+      return tierPoint(y0, y1, r, randRange(uLo, uHi), randRange(0, 2 * Math.PI));
+    }
+
+    function groundShadow(x, z) {
+      let sh = 1.0 - 0.6 * Math.exp(-((x + 0.4) ** 2 + (z + 0.35) ** 2) / (2 * 1.9 ** 2));
+      for (const [ang, rad, size] of GIFTS) {
+        const gx = rad * Math.cos(ang * Math.PI / 180) - 0.15;
+        const gz = rad * Math.sin(ang * Math.PI / 180) - 0.12;
+        const s = Math.max(size[0], size[2]) * 1.1;
+        sh *= 1.0 - 0.65 * Math.exp(-((x - gx) ** 2 + (z - gz) ** 2) / (2 * s * s));
+      }
+      return sh;
+    }
+
+    function buildScene() {
+      const pts = [];
+      function add(p, n, c, spec, shin, t0, anchor, ao = 1.0, em = 0.0) {
+        pts.push({
+          px: p[0], py: p[1], pz: p[2],
+          nx: n[0], ny: n[1], nz: n[2],
+          cr: c[0], cg: c[1], cb: c[2],
+          sp: spec, sh: shin, t0,
+          ax: anchor ? anchor[0] : p[0],
+          ay: anchor ? anchor[1] : p[1],
+          az: anchor ? anchor[2] : p[2],
+          ao, em, ph: rng() * Math.PI * 2,
+        });
+      }
+
+      // 1. Voetstuk
+      {
+        const [t0, t1] = TL.base, r0 = 1.2;
+        const n = Math.floor(210 * Math.PI * (R_PED * R_PED - r0 * r0));
+        for (let i = 0; i < n; i++) {
+          const r = Math.sqrt(randRange(r0 * r0, R_PED * R_PED));
+          const th = randRange(0, 2 * Math.PI);
+          const x = r * Math.cos(th), z = r * Math.sin(th);
+          const rim = r > R_PED - 0.14;
+          const sF = 0.92 + 0.08 * rng();
+          const c = rim ? GOLD : [0.88 * sF, 0.92 * sF, 1.0 * sF];
+          const nrm = norm3(randNorm() * 0.05, 1.0 + randNorm() * 0.05, randNorm() * 0.05);
+          add([x, BASE_Y, z], nrm, c, rim ? 1.0 : 0.25, rim ? 40 : 12,
+              t0 + (t1 - t0) * 0.8 * (r / R_PED), [0, BASE_Y, 0], groundShadow(x, z));
+        }
+        const h = 0.35, nh = Math.floor(380 * 2 * Math.PI * R_PED * h);
+        for (let i = 0; i < nh; i++) {
+          const th = randRange(0, 2 * Math.PI);
+          const y = BASE_Y - randRange(0, h);
+          const f = 0.85 + 0.3 * rng();
+          add([R_PED * Math.cos(th), y, R_PED * Math.sin(th)],
+              [Math.cos(th), 0, Math.sin(th)],
+              [0.55 * f, 0.07 * f, 0.10 * f], 0.35, 20,
+              t0 + (t1 - t0) * (0.8 + 0.2 * rng()),
+              [0, BASE_Y - 0.15, 0], 0.55 + 0.45 * (y - (BASE_Y - h)) / h);
+        }
+      }
+
+      // 2. Stam
+      {
+        const [t0, t1] = TL.trunk, h = 0.8, r = 0.3;
+        for (let i = 0; i < 450; i++) {
+          const th = randRange(0, 2 * Math.PI);
+          const y = BASE_Y + randRange(0, h);
+          const f = 0.8 + 0.4 * rng();
+          add([r * Math.cos(th), y, r * Math.sin(th)],
+              [Math.cos(th), 0, Math.sin(th)],
+              [0.36 * f, 0.20 * f, 0.10 * f], 0.1, 8,
+              t0 + (t1 - t0) * (y - BASE_Y) / h, [0, BASE_Y, 0], 0.6);
+        }
+      }
+
+      // 3. Boomlagen
+      {
+        const [t0, t1] = TL.tree, span = t1 - t0, k = TIERS.length;
+        TIERS.forEach(([y0, y1, r], idx) => {
+          const h = y1 - y0;
+          const area = Math.PI * r * Math.hypot(r, h);
+          const n = Math.floor(480 * area);
+          const ts = t0 + span * idx / k;
+          const tl = span / k * 1.2;
+          for (let i = 0; i < n; i++) {
+            const u = 1 - Math.sqrt(rng());
+            const th = randRange(0, 2 * Math.PI);
+            const [pos, baseN] = tierPoint(y0, y1, r, u, th);
+            const nrm = norm3(baseN[0] + randNorm() * 0.28, baseN[1] + randNorm() * 0.28, baseN[2] + randNorm() * 0.28);
+            const v = 0.5 + 0.5 * Math.sin(26 * th + 7 * u);
+            const m = 0.7 + 0.55 * v;
+            const edge = Math.pow(1 - u, 6);
+            let cr = clamp01(0.05 * m + 0.04 * edge + randNorm() * 0.015);
+            let cg = clamp01(0.33 * m + 0.10 * edge + randNorm() * 0.015);
+            let cb = clamp01(0.13 * m + 0.03 * edge + randNorm() * 0.015);
+            const frost = rng() < 0.035 * (0.3 + (1 - u));
+            if (frost) {
+              cr = 0.85 + 0.12 * rng();
+              cg = 0.85 + 0.12 * rng();
+              cb = 0.85 + 0.12 * rng();
+            }
+            const ao = 1.0 - 0.5 * smoothstep(0.35, 1.0, u);
+            const T0 = ts + tl * (0.5 * u + 0.5 * th / (2 * Math.PI));
+            add(pos, nrm, [cr, cg, cb], frost ? 0.8 : 0.18, frost ? 30 : 14,
+                T0, [0, pos[1], 0], ao);
+          }
+        });
+      }
+
+      // 4. Ster op de top
+      {
+        const [t0, t1] = TL.star;
+        const cen = [0, STAR_Y, 0];
+        const ro = 0.44, ri = 0.19, d = 0.16;
+        const V = [];
+        for (let j = 0; j < 10; j++) {
+          const ang = Math.PI / 2 + j * Math.PI / 5;
+          const rr = j % 2 === 0 ? ro : ri;
+          V.push([rr * Math.cos(ang), rr * Math.sin(ang), 0]);
+        }
+        const tStar = t0 + (t1 - t0) * 0.3;
+        for (const side of [1, -1]) {
+          const apex = [0, 0, side * d];
+          for (let j = 0; j < 10; j++) {
+            const a = V[j], b = V[(j + 1) % 10];
+            const ux = a[0] - apex[0], uy = a[1] - apex[1], uz = a[2] - apex[2];
+            const vx = b[0] - apex[0], vy = b[1] - apex[1], vz = b[2] - apex[2];
+            let cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+            const area = 0.5 * Math.hypot(cx, cy, cz);
+            [cx, cy, cz] = norm3(cx, cy, cz);
+            const mx = (a[0] + b[0] + apex[0]) / 3;
+            const my = (a[1] + b[1] + apex[1]) / 3;
+            const mz = (a[2] + b[2] + apex[2]) / 3;
+            if (cx * mx + cy * my + cz * mz < 0) { cx = -cx; cy = -cy; cz = -cz; }
+            const n = Math.max(18, Math.floor(area * 900));
+            for (let k = 0; k < n; k++) {
+              let u1 = rng(), u2 = rng();
+              if (u1 + u2 > 1) { u1 = 1 - u1; u2 = 1 - u2; }
+              add([
+                apex[0] + u1 * ux + u2 * vx + cen[0],
+                apex[1] + u1 * uy + u2 * vy + cen[1],
+                apex[2] + u1 * uz + u2 * vz + cen[2],
+              ], [cx, cy, cz], [1.0, 0.82, 0.25], 1.4, 50, tStar, cen, 1.0, 0.45);
+            }
+          }
+        }
+      }
+
+      // 5. Rode spiraalslinger
+      {
+        const [t0, t1] = TL.ribbon;
+        const ylo = -1.55, yhi = 2.45, turns = 4.5, half = 0.09, slope = 0.372;
+        const n = Math.floor((turns * 2 * Math.PI + 4.0) * 2 * half * 1100);
+        for (let i = 0; i < n; i++) {
+          const s = rng(), v = randRange(-1, 1);
+          const y = ylo + (yhi - ylo) * s;
+          const phi = 2 * Math.PI * turns * s;
+          const rad = 1.92 - slope * (y + 1.6);
+          const cp = Math.cos(phi), sp = Math.sin(phi);
+          const cx = rad * cp, cz = rad * sp;
+          const [wdx, wdy, wdz] = norm3(-slope * cp, 1.0, -slope * sp);
+          const [nbx, nby, nbz] = norm3(cp, slope, sp);
+          const wOff = v * half;
+          const nOff = 0.03 * (1 - v * v);
+          const px = cx + wdx * wOff + nbx * nOff;
+          const py = y + wdy * wOff + nby * nOff;
+          const pz = cz + wdz * wOff + nbz * nOff;
+          const [nnx, nny, nnz] = norm3(nbx + wdx * v * 0.6, nby + wdy * v * 0.6, nbz + wdz * v * 0.6);
+          const f = 0.9 + 0.2 * (1 - Math.abs(v));
+          add([px, py, pz], [nnx, nny, nnz], [0.80 * f, 0.04 * f, 0.07 * f],
+              0.8, 40, t0 + (t1 - t0) * s, null);
+        }
+      }
+
+      function addSphere(center, r, n, col, spec, shin, t0, anchor, em = 0.0) {
+        const golden = Math.PI * (1 + Math.sqrt(5));
+        for (let i = 0; i < n; i++) {
+          const idx = i + 0.5;
+          const phi = Math.acos(1 - 2 * idx / n);
+          const th = golden * idx;
+          const dx = Math.cos(th) * Math.sin(phi);
+          const dy = Math.cos(phi);
+          const dz = Math.sin(th) * Math.sin(phi);
+          add([center[0] + dx * r, center[1] + dy * r, center[2] + dz * r],
+              [dx, dy, dz], col, spec, shin, t0, anchor, 1.0, em);
+        }
+      }
+
+      // 6. Kerstballen & lichtjes
+      {
+        const [t0, t1] = TL.balls, nb = 32;
+        const order = Array.from({ length: nb }, (_, i) => i);
+        for (let i = nb - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+        for (let i = 0; i < nb; i++) {
+          const [pos, nrm] = randomTreeSpot(0.05, 0.40);
+          const rad = randRange(0.12, 0.17);
+          const c = [pos[0] + nrm[0] * rad * 0.7, pos[1] + nrm[1] * rad * 0.7 - 0.06, pos[2] + nrm[2] * rad * 0.7];
+          const col = BALL_COLORS[i % BALL_COLORS.length];
+          const ts = t0 + (t1 - t0 - APPEAR) * order[i] / nb;
+          addSphere(c, rad, 160, col, 1.3, 90, ts, c, 0.05);
+          addSphere([c[0], c[1] + rad * 0.95, c[2]], rad * 0.22, 20, [0.95, 0.78, 0.25], 1.0, 40, ts, c, 0.0);
+        }
+        for (let i = 0; i < 55; i++) {
+          const [pos, nrm] = randomTreeSpot(0.12, 0.8);
+          const c = [pos[0] + nrm[0] * 0.05, pos[1] + nrm[1] * 0.05, pos[2] + nrm[2] * 0.05];
+          const ts = t0 + (t1 - t0 - APPEAR) * rng();
+          addSphere(c, 0.04, 18, [1.0, 0.86, 0.50], 0.8, 30, ts, c, 1.0);
+        }
+      }
+
+      // 7. Cadeautjes met lint en strik
+      {
+        const [t0, t1] = TL.gifts, cnt = GIFTS.length;
+        GIFTS.forEach(([ang, rad, size, yaw, body, rib], idx) => {
+          const [sx, sy, sz] = size;
+          const radA = ang * Math.PI / 180;
+          const gx = rad * Math.cos(radA), gz = rad * Math.sin(radA);
+          const Ry = rotYMat(yaw * Math.PI / 180);
+          const off = [gx, BASE_Y + sy, gz];
+          const anchor = [gx, BASE_Y, gz];
+          const ts = t0 + (t1 - t0 - 1.0) * idx / Math.max(1, cnt - 1);
+          const w = 0.07;
+
+          function isRibbon(px, py, pz, nx, ny, nz) {
+            const top = py > sy - 1e-4;
+            const onX = Math.abs(px) > sx - 1e-4;
+            const onZ = Math.abs(pz) > sz - 1e-4;
+            const bx = Math.abs(px) < w;
+            const bz = Math.abs(pz) < w;
+            return (top && (bx || bz)) || (onX && bz) || (onZ && bx);
+          }
+
+          function addFaceGrid(aLen, bLen, makePt, nrm) {
+            const na = Math.max(2, Math.round(2 * aLen / 0.045));
+            const nb = Math.max(2, Math.round(2 * bLen / 0.045));
+            const ja = 0.045 * 0.45, jb = 0.045 * 0.45;
+            for (let ia = 0; ia < na; ia++) {
+              const aaBase = ((ia + 0.5) / na) * 2 * aLen - aLen;
+              for (let ib = 0; ib < nb; ib++) {
+                const bbBase = ((ib + 0.5) / nb) * 2 * bLen - bLen;
+                const a = Math.max(-aLen, Math.min(aLen, aaBase + randRange(-ja, ja)));
+                const b = Math.max(-bLen, Math.min(bLen, bbBase + randRange(-jb, jb)));
+                let [lx, ly, lz] = makePt(a, b);
+                const mask = isRibbon(lx, ly, lz, nrm[0], nrm[1], nrm[2]);
+                if (mask) {
+                  lx += nrm[0] * 0.012;
+                  ly += nrm[1] * 0.012;
+                  lz += nrm[2] * 0.012;
+                }
+                const baseCol = mask ? rib : body;
+                const f = 0.93 + 0.07 * rng();
+                const col = [baseCol[0] * f, baseCol[1] * f, baseCol[2] * f];
+                const ao = 0.55 + 0.45 * Math.max(0, Math.min(1, (ly + sy) / 0.3));
+                const [wx, wy, wz] = mulMatVec(Ry, [lx, ly, lz]);
+                const [wnx, wny, wnz] = mulMatVec(Ry, nrm);
+                add([wx + off[0], wy + off[1], wz + off[2]], [wnx, wny, wnz], col,
+                    mask ? 0.9 : 0.5, mask ? 45 : 30,
+                    ts + 0.45 * (ly + sy) / (2 * sy), anchor, ao, 0.0);
+              }
+            }
+          }
+
+          addFaceGrid(sx, sz, (a, b) => [a, sy, b], [0, 1, 0]);
+          for (const sgn of [1, -1]) {
+            addFaceGrid(sy, sz, (a, b) => [sgn * sx, a, b], [sgn, 0, 0]);
+            addFaceGrid(sx, sy, (a, b) => [a, b, sgn * sz], [0, 0, sgn]);
+          }
+
+          // Strik
+          const k = Math.max(0.6, Math.min(sx, sz) / 0.4);
+          const knotCen = [0, sy + 0.03 * k, 0];
+          const knotR = 0.06 * k;
+          const golden = Math.PI * (1 + Math.sqrt(5));
+          for (let m = 0; m < 45; m++) {
+            const idxM = m + 0.5;
+            const phi = Math.acos(1 - 2 * idxM / 45);
+            const th = golden * idxM;
+            const dx = Math.cos(th) * Math.sin(phi), dy = Math.cos(phi), dz = Math.sin(th) * Math.sin(phi);
+            const [wx, wy, wz] = mulMatVec(Ry, [knotCen[0] + dx * knotR, knotCen[1] + dy * knotR, knotCen[2] + dz * knotR]);
+            const [wnx, wny, wnz] = mulMatVec(Ry, [dx, dy, dz]);
+            add([wx + off[0], wy + off[1], wz + off[2]], [wnx, wny, wnz], rib, 0.9, 45, ts + 0.5, anchor);
+          }
+          for (const sgn of [1, -1]) {
+            const Rz = rotZMat(sgn * 0.45);
+            const aLoop = 0.20 * k, bLoop = 0.12 * k, tube = 0.045 * k;
+            for (let m = 0; m < 220; m++) {
+              const u = randRange(0, 2 * Math.PI);
+              const v = randRange(0, 2 * Math.PI);
+              const cx = aLoop * Math.cos(u) + aLoop;
+              const cy = bLoop * Math.sin(u);
+              const [ninx, niny] = norm3(bLoop * Math.cos(u), aLoop * Math.sin(u), 0);
+              const cv = Math.cos(v), sv = Math.sin(v);
+              let lx = (cx + cv * ninx * tube) * sgn;
+              let ly = (cy + cv * niny * tube);
+              let lz = sv * tube;
+              let [lnx, lny, lnz] = norm3(cv * ninx * sgn, cv * niny, sv);
+              [lx, ly, lz] = mulMatVec(Rz, [lx, ly, lz]);
+              ly += sy + 0.05 * k;
+              [lnx, lny, lnz] = mulMatVec(Rz, [lnx, lny, lnz]);
+              const [wx, wy, wz] = mulMatVec(Ry, [lx, ly, lz]);
+              const [wnx, wny, wnz] = mulMatVec(Ry, [lnx, lny, lnz]);
+              add([wx + off[0], wy + off[1], wz + off[2]], [wnx, wny, wnz], rib, 0.9, 45, ts + 0.5, anchor);
+            }
+          }
+        });
+      }
+
+      return pts;
+    }
+
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    const titleEl = document.getElementById("titleEl");
+    const msgEl = document.getElementById("msgEl");
+    const replayBtn = document.getElementById("replayBtn");
+
+    const scenePts = buildScene();
+
+    const stars = Array.from({ length: 170 }, () => {
+      const tintPick = Math.floor(rng() * 3);
+      const tints = [[255, 255, 255], [204, 230, 255], [255, 235, 191]];
+      const b = randRange(0.3, 1.0);
+      return {
+        x: Math.floor(randRange(2, W - 2)),
+        y: Math.floor(randRange(2, H - 2)),
+        b,
+        ph: randRange(0, 6.28),
+        sp: randRange(1.0, 4.0),
+        t0: randRange(TL.base[0] - 0.5, 2.0),
+        tint: tints[tintPick],
+        big: b > 0.85,
+      };
+    });
+
+    const snow = Array.from({ length: 160 }, () => {
+      const big = rng() < 0.3;
+      return {
+        x0: randRange(0, W),
+        y0: randRange(0, H),
+        big,
+        vy: big ? randRange(40, 65) : randRange(18, 40),
+        amp: randRange(8, 25),
+        f: randRange(0.4, 1.2),
+        ph: randRange(0, 6.28),
+        t0: randRange(0.3, 2.5),
+        front: rng() < 0.4,
+      };
+    });
+
+    const [lx, ly, lz] = norm3(-0.5, 0.55, 0.7);
+    const [hx, hy, hz] = norm3(lx, ly, lz + 1.0);
+    const [fx, fy, fz] = norm3(0.75, 0.1, -0.2);
+    const RX = rotXMat(TILT);
+
+    function drawBackground() {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "rgb(5, 8, 20)");
+      grad.addColorStop(1, "rgb(14, 20, 42)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      const radGrad = ctx.createRadialGradient(W / 2, H * 0.46, 5, W / 2, H * 0.46, 220);
+      radGrad.addColorStop(0, "rgba(26, 18, 9, 0.65)");
+      radGrad.addColorStop(1, "rgba(26, 18, 9, 0)");
+      ctx.fillStyle = radGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    function drawStars(t) {
+      for (const s of stars) {
+        const a = clamp01((t - s.t0) / 0.7);
+        if (a <= 0) continue;
+        const tw = 0.65 + 0.35 * Math.sin(t * s.sp + s.ph);
+        const k = a * tw * s.b;
+        const r = Math.min(255, Math.round(s.tint[0] * k));
+        const g = Math.min(255, Math.round(s.tint[1] * k));
+        const b = Math.min(255, Math.round(s.tint[2] * k));
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(s.x, s.y, 1, 1);
+        if (s.big) {
+          ctx.fillStyle = `rgba(${r},${g},${b},0.5)`;
+          ctx.fillRect(s.x + 1, s.y, 1, 1);
+          ctx.fillRect(s.x - 1, s.y, 1, 1);
+          ctx.fillRect(s.x, s.y + 1, 1, 1);
+          ctx.fillRect(s.x, s.y - 1, 1, 1);
+        }
+      }
+    }
+
+    function drawSnow(t, front) {
+      for (const s of snow) {
+        if (s.front !== front) continue;
+        const a = clamp01((t - s.t0) / 1.0);
+        if (a <= 0) continue;
+        const x = Math.floor(((s.x0 + s.amp * Math.sin(t * s.f + s.ph)) % (W - 3) + (W - 3)) % (W - 3));
+        const y = Math.floor(((s.y0 + s.vy * t) % (H - 3) + (H - 3)) % (H - 3));
+        const v = Math.round(a * (s.big ? 255 : 190));
+        ctx.fillStyle = `rgb(${Math.round(v * 0.92)},${Math.round(v * 0.96)},${v})`;
+        ctx.fillRect(x, y, s.big ? 2 : 1, s.big ? 2 : 1);
+      }
+    }
+
+    function drawStarGlow(t, R) {
+      const a = clamp01((t - TL.star[0]) / 0.7);
+      if (a <= 0) return;
+      const pc = mulMatVec(R, [0 - CENTER[0], STAR_Y - CENTER[1], 0 - CENTER[2]]);
+      const persp = CAM_DIST / (CAM_DIST - pc[2]);
+      const px = W * 0.5 + pc[0] * SCALE * persp;
+      const py = CY - pc[1] * SCALE * persp;
+      const k = a * (0.5 + 0.15 * Math.sin(5 * t));
+      const g = ctx.createRadialGradient(px, py, 1, px, py, 30);
+      g.addColorStop(0, `rgba(255,205,90,${Math.min(1, k * 0.85)})`);
+      g.addColorStop(1, "rgba(255,205,90,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(px - 30, py - 30, 60, 60);
+    }
+
+    let tStart = performance.now();
+
+    function replay() {
+      tStart = performance.now();
+    }
+
+    replayBtn.addEventListener("click", replay);
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        replay();
+      }
+    });
+
+    function frame(now) {
+      const t = (now - tStart) / 1000.0;
+      drawBackground();
+      drawStars(t);
+      drawSnow(t, false);
+
+      const R = mulMat3(RX, rotYMat(t * SPIN));
+      const visible = [];
+
+      for (let i = 0; i < scenePts.length; i++) {
+        const p = scenePts[i];
+        const ramp = (t - p.t0) / APPEAR;
+        if (ramp <= 0) continue;
+        const r = clamp01(ramp);
+        const s = easeBack(r);
+        const wx = p.ax + (p.px - p.ax) * s - CENTER[0];
+        const wy = p.ay + (p.py - p.ay) * s - CENTER[1];
+        const wz = p.az + (p.pz - p.az) * s - CENTER[2];
+        const [pcx, pcy, pcz] = mulMatVec(R, [wx, wy, wz]);
+        const [ncx, ncy, ncz] = mulMatVec(R, [p.nx, p.ny, p.nz]);
+        if (ncz <= -0.08) continue;
+
+        const persp = CAM_DIST / (CAM_DIST - pcz);
+        const sx = Math.floor(W * 0.5 + pcx * SCALE * persp);
+        const sy = Math.floor(CY - pcy * SCALE * persp);
+        if (sx < 1 || sx >= W - 1 || sy < 1 || sy >= H - 1) continue;
+
+        const diff = Math.max(0, ncx * lx + ncy * ly + ncz * lz);
+        const fill = Math.max(0, ncx * hx * 0 + ncy * fy + ncz * fz);
+        const nh = Math.max(0, ncx * hx + ncy * hy + ncz * hz);
+        const spec = p.sp * Math.pow(nh, p.sh) * p.ao;
+        const tw = 0.7 + 0.3 * Math.sin(t * 5 + p.ph);
+        const depthFade = 0.78 + 0.22 * clamp01((pcz + 3.5) / 7.0);
+        const appFade = Math.pow(r, 0.7);
+        const emAdd = p.em * tw;
+
+        let cr = p.cr * ((0.16 + diff * 1.0 + fill * 0.18) * p.ao) + spec * (0.55 + 0.45 * p.cr) + emAdd * p.cr;
+        let cg = p.cg * ((0.19 + diff * 0.92 + fill * 0.26) * p.ao) + spec * (0.55 + 0.45 * p.cg) + emAdd * p.cg;
+        let cb = p.cb * ((0.30 + diff * 0.78 + fill * 0.50) * p.ao) + spec * (0.55 + 0.45 * p.cb) + emAdd * p.cb;
+
+        cr = Math.round(Math.pow(clamp01(cr * depthFade * appFade), 0.9) * 255);
+        cg = Math.round(Math.pow(clamp01(cg * depthFade * appFade), 0.9) * 255);
+        cb = Math.round(Math.pow(clamp01(cb * depthFade * appFade), 0.9) * 255);
+
+        visible.push({ z: pcz, x: sx, y: sy, col: `rgb(${cr},${cg},${cb})` });
+      }
+
+      // Painter's algorithm: ver -> dichtbij (kleinere z is verder weg)
+      visible.sort((a, b) => a.z - b.z);
+      for (let i = 0; i < visible.length; i++) {
+        const v = visible[i];
+        ctx.fillStyle = v.col;
+        ctx.fillRect(v.x - 1, v.y - 1, 3, 3);
+      }
+
+      drawStarGlow(t, R);
+      drawSnow(t, true);
+
+      titleEl.style.opacity = String(clamp01((t - 1.0) / 1.5));
+      msgEl.style.opacity = String(clamp01((t - (T_END - 3.0)) / 2.0));
+
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

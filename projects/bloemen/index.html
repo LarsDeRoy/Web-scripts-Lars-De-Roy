@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D ASCII Flower Bouquet Engine</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { background-color: #020204; color: #ffffff; font-family: "Courier New", Courier, monospace; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+        #ascii-viewport { font-size: clamp(4px, 0.8vw, 9.5px); line-height: 0.83; letter-spacing: 0.4px; white-space: pre; user-select: none; background: #000000; padding: 16px; border-radius: 8px; box-shadow: 0 0 50px rgba(0, 0, 0, 0.95), 0 0 25px rgba(235, 90, 160, 0.15); border: 1px solid #1c1c28; }
+        .controls { position: fixed; bottom: 12px; display: flex; gap: 12px; background: rgba(15, 15, 22, 0.9); padding: 8px 16px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.15); backdrop-filter: blur(8px); z-index: 100; font-size: 12px; }
+        button, select { background: #181a24; color: #ddd; border: 1px solid #333648; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-family: inherit; }
+        button:hover, select:hover { border-color: #777; color: #fff; }
+    </style>
+</head>
+<body>
+<div id="ascii-viewport"></div>
+<div class="controls">
+    <label for="scene-select">Boeket Type:</label>
+    <select id="scene-select">
+        <option value="full_bouquet">Rijk 3D Boeket in Vaas</option>
+        <option value="rose_garden">Klassieke Gelaagde Roos</option>
+        <option value="sunflower_field">Gedetailleerde Zonnebloem</option>
+        <option value="tulip_collection">Tulpen & Kelkbloemen</option>
+        <option value="wildflower_mix">Wilde Bloemencollectie</option>
+    </select>
+    <button id="btn-toggle-rot">Pauzeer Rotatie</button>
+    <button id="btn-toggle-sobel">Schakel Sobel Randen</button>
+</div>
+<script>
+// ============================================================================
+// SECTION 1: MATHEMATICAL ALGEBRA & VECTOR 3 CORE ENGINE
+// ============================================================================
+class Vector3 {
+    constructor(x = 0, y = 0, z = 0) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+    }
+
+    set(x, y, z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        return this;
+    }
+
+    clone() {
+        return new Vector3(this.x, this.y, this.z);
+    }
+
+    copy(v) {
+        this.x = v.x;
+        this.y = v.y;
+        this.z = v.z;
+        return this;
+    }
+
+    add(v) {
+        return new Vector3(this.x + v.x, this.y + v.y, this.z + v.z);
+    }
+
+    addVectors(a, b) {
+        this.x = a.x + b.x;
+        this.y = a.y + b.y;
+        this.z = a.z + b.z;
+        return this;
+    }
+
+    sub(v) {
+        return new Vector3(this.x - v.x, this.y - v.y, this.z - v.z);
+    }
+
+    subVectors(a, b) {
+        this.x = a.x - b.x;
+        this.y = a.y - b.y;
+        this.z = a.z - b.z;
+        return this;
+    }
+
+    scale(s) {
+        return new Vector3(this.x * s, this.y * s, this.z * s);
+    }
+
+    multiplyScalar(s) {
+        this.x *= s;
+        this.y *= s;
+        this.z *= s;
+        return this;
+    }
+
+    dot(v) {
+        return this.x * v.x + this.y * v.y + this.z * v.z;
+    }
+
+    cross(v) {
+        return new Vector3(
+            this.y * v.z - this.z * v.y,
+            this.z * v.x - this.x * v.z,
+            this.x * v.y - this.y * v.x
+        );
+    }
+
+    length() {
+        return Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
+    }
+
+    lengthSq() {
+        return this.x * this.x + this.y * this.y + this.z * this.z;
+    }
+
+    normalize() {
+        const l = this.length();
+        if (l > 0.00001) {
+            this.x /= l;
+            this.y /= l;
+            this.z /= l;
+        }
+        return this;
+    }
+
+    distanceTo(v) {
+        const dx = this.x - v.x;
+        const dy = this.y - v.y;
+        const dz = this.z - v.z;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    lerp(v, t) {
+        this.x += (v.x - this.x) * t;
+        this.y += (v.y - this.y) * t;
+        this.z += (v.z - this.z) * t;
+        return this;
+    }
+}
+// ============================================================================
+// SECTION 2: 4X4 TRANSFORMATION & PROJECTION MATRICES
+// ============================================================================
+class Matrix4 {
+    constructor() {
+        this.m = new Float32Array(16);
+        this.identity();
+    }
+
+    identity() {
+        this.m.fill(0);
+        this.m[0] = 1;
+        this.m[5] = 1;
+        this.m[10] = 1;
+        this.m[15] = 1;
+        return this;
+    }
+
+    rotateY(rad) {
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const res = new Matrix4();
+        res.m[0] = c;
+        res.m[2] = s;
+        res.m[8] = -s;
+        res.m[10] = c;
+        return this.multiply(res);
+    }
+
+    rotateX(rad) {
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const res = new Matrix4();
+        res.m[5] = c;
+        res.m[6] = -s;
+        res.m[9] = s;
+        res.m[10] = c;
+        return this.multiply(res);
+    }
+
+    rotateZ(rad) {
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const res = new Matrix4();
+        res.m[0] = c;
+        res.m[1] = -s;
+        res.m[4] = s;
+        res.m[5] = c;
+        return this.multiply(res);
+    }
+
+    translate(x, y, z) {
+        const res = new Matrix4();
+        res.m[12] = x;
+        res.m[13] = y;
+        res.m[14] = z;
+        return this.multiply(res);
+    }
+
+    scale(sx, sy, sz) {
+        const res = new Matrix4();
+        res.m[0] = sx;
+        res.m[5] = sy;
+        res.m[10] = sz;
+        return this.multiply(res);
+    }
+
+    multiply(other) {
+        const out = new Matrix4();
+        const a = this.m;
+        const b = other.m;
+        for (let i = 0; i < 4; i++) {
+            for (let j = 0; j < 4; j++) {
+                out.m[i * 4 + j] =
+                    a[i * 4 + 0] * b[0 * 4 + j] +
+                    a[i * 4 + 1] * b[1 * 4 + j] +
+                    a[i * 4 + 2] * b[2 * 4 + j] +
+                    a[i * 4 + 3] * b[3 * 4 + j];
+            }
+        }
+        return out;
+    }
+
+    transformVector(v) {
+        const m = this.m;
+        const x = v.x * m[0] + v.y * m[4] + v.z * m[8] + m[12];
+        const y = v.x * m[1] + v.y * m[5] + v.z * m[9] + m[13];
+        const z = v.x * m[2] + v.y * m[6] + v.z * m[10] + m[14];
+        const w = v.x * m[3] + v.y * m[7] + v.z * m[11] + m[15];
+        return new Vector3(x / w, y / w, z / w);
+    }
+}
+// ============================================================================
+// SECTION 3: COLOR UTILITIES AND SHADING MATHEMATICS
+// ============================================================================
+class ColorRGB {
+    constructor(r = 255, g = 255, b = 255) {
+        this.r = r;
+        this.g = g;
+        this.b = b;
+    }
+
+    set(r, g, b) {
+        this.r = r;
+        this.g = g;
+        this.b = b;
+        return this;
+    }
+
+    clamp() {
+        this.r = Math.max(0, Math.min(255, Math.round(this.r)));
+        this.g = Math.max(0, Math.min(255, Math.round(this.g)));
+        this.b = Math.max(0, Math.min(255, Math.round(this.b)));
+        return this;
+    }
+
+    multiplyScalar(s) {
+        return new ColorRGB(this.r * s, this.g * s, this.b * s).clamp();
+    }
+
+    add(other) {
+        return new ColorRGB(this.r + other.r, this.g + other.g, this.b + other.b).clamp();
+    }
+
+    mix(other, t) {
+        return new ColorRGB(
+            this.r * (1 - t) + other.r * t,
+            this.g * (1 - t) + other.g * t,
+            this.b * (1 - t) + other.b * t
+        ).clamp();
+    }
+
+    toHSV() {
+        const r = this.r / 255;
+        const g = this.g / 255;
+        const b = this.b / 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        let h, s, v = max;
+        const d = max - min;
+        s = max === 0 ? 0 : d / max;
+        if (max === min) {
+            h = 0;
+        } else {
+            switch (max) {
+                case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                case g: h = (b - r) / d + 2; break;
+                case b: h = (r - g) / d + 4; break;
+            }
+            h /= 6;
+        }
+        return { h, s, v };
+    }
+}
+// ============================================================================
+// SECTION 4: PARAMETRIC BLOOM SURFACE GENERATION ENGINE
+// ============================================================================
+class PseudoRandom {
+    constructor(seed = 987654) {
+        this.seed = seed;
+    }
+
+    next() {
+        this.seed = (this.seed * 1664525 + 1013904223) % 4294967296;
+        return this.seed / 4294967296;
+    }
+
+    range(min, max) {
+        return min + this.next() * (max - min);
+    }
+}
+
+class RenderablePoint {
+    constructor(position, normal, color, type = "generic") {
+        this.pos = position;
+        this.norm = normal;
+        this.color = color;
+        this.type = type;
+    }
+}
+
+class SceneGenerator {
+    constructor() {
+        this.rng = new PseudoRandom(133742);
+    }
+
+    generateRoseHead(center, radius, baseColor, accentColor, numPetals = 32) {
+        const points = [];
+        for (let i = 0; i < numPetals; i++) {
+            const layer = Math.floor(i / 6);
+            const petalIndex = i % 6;
+            const phi = (petalIndex / 6) * Math.PI * 2 + layer * 0.42;
+            const petalRadius = radius * (0.35 + layer * 0.22);
+
+            const stepsU = 20;
+            const stepsV = 20;
+            for (let u = 0; u <= stepsU; u++) {
+                for (let v = 0; v <= stepsV; v++) {
+                    const tu = u / stepsU;
+                    const tv = v / stepsV;
+
+                    const angle = phi + (tu - 0.5) * 1.15;
+                    const r = petalRadius * tv;
+                    const cup = Math.sin(tv * Math.PI * 0.85) * (0.08 + layer * 0.04);
+
+                    const lx = Math.cos(angle) * r;
+                    const ly = -cup + (1 - tv) * (0.1 - layer * 0.03);
+                    const lz = Math.sin(angle) * r;
+
+                    const pos = center.add(new Vector3(lx, ly, lz));
+                    const norm = new Vector3(lx, -0.4, lz).normalize();
+                    const col = baseColor.mix(accentColor, tv * 0.75 + layer * 0.1);
+
+                    points.push(new RenderablePoint(pos, norm, col, "rose_petal"));
+                }
+            }
+        }
+        return points;
+    }
+
+    generateSunflowerHead(center, radius, petalColor, discColor) {
+        const points = [];
+        const discPoints = 850;
+        const goldenRatio = (1 + Math.sqrt(5)) / 2;
+
+        for (let i = 0; i < discPoints; i++) {
+            const r = Math.sqrt(i / discPoints) * (radius * 0.45);
+            const theta = i * 2 * Math.PI * goldenRatio;
+
+            const px = center.x + r * Math.cos(theta);
+            const py = center.y + (this.rng.next() - 0.5) * 0.03;
+            const pz = center.z + r * Math.sin(theta);
+
+            const norm = new Vector3(0, -1, 0);
+            const col = discColor.multiplyScalar(0.7 + (i / discPoints) * 0.5);
+            points.push(new RenderablePoint(new Vector3(px, py, pz), norm, col, "sunflower_disc"));
+        }
+
+        const petalCount = 36;
+        for (let p = 0; p < petalCount; p++) {
+            const angle = (p / petalCount) * Math.PI * 2;
+            const pSteps = 18;
+            for (let step = 0; step < pSteps; step++) {
+                const t = step / pSteps;
+                const dist = radius * 0.45 + t * (radius * 0.55);
+                const width = Math.sin(t * Math.PI) * (radius * 0.12);
+
+                for (let w = -1; w <= 1; w += 0.4) {
+                    const perpAngle = angle + Math.PI / 2;
+                    const px = center.x + Math.cos(angle) * dist + Math.cos(perpAngle) * width * w;
+                    const py = center.y - Math.sin(t * Math.PI * 0.3) * 0.04;
+                    const pz = center.z + Math.sin(angle) * dist + Math.sin(perpAngle) * width * w;
+
+                    const norm = new Vector3(Math.cos(angle), -0.3, Math.sin(angle)).normalize();
+                    points.push(new RenderablePoint(new Vector3(px, py, pz), norm, petalColor, "sunflower_petal"));
+                }
+            }
+        }
+        return points;
+    }
+
+    generateTulipHead(center, radius, color) {
+        const points = [];
+        const numPetals = 6;
+        for (let p = 0; p < numPetals; p++) {
+            const angle = (p / numPetals) * Math.PI * 2;
+            for (let u = 0; u < 16; u++) {
+                for (let v = 0; v < 20; v++) {
+                    const tu = u / 16 - 0.5;
+                    const tv = v / 20;
+
+                    const theta = angle + tu * 0.7;
+                    const r = Math.sin(tv * Math.PI * 0.75) * radius;
+                    const h = -tv * (radius * 1.8);
+
+                    const px = center.x + Math.cos(theta) * r;
+                    const py = center.y + h;
+                    const pz = center.z + Math.sin(theta) * r;
+
+                    const norm = new Vector3(Math.cos(theta), -0.5, Math.sin(theta)).normalize();
+                    points.push(new RenderablePoint(new Vector3(px, py, pz), norm, color, "tulip_petal"));
+                }
+            }
+        }
+        return points;
+    }
+
+    generateStemAndLeaves(startPos, endPos, radius, leafColor) {
+        const points = [];
+        const segments = 32;
+
+        for (let i = 0; i <= segments; i++) {
+            const t = i / segments;
+            const currentPos = new Vector3(
+                startPos.x + (endPos.x - startPos.x) * t + Math.sin(t * Math.PI * 2) * 0.04,
+                startPos.y + (endPos.y - startPos.y) * t,
+                startPos.z + (endPos.z - startPos.z) * t + Math.cos(t * Math.PI * 2) * 0.04
+            );
+
+            const ringCount = 8;
+            for (let r = 0; r < ringCount; r++) {
+                const ang = (r / ringCount) * Math.PI * 2;
+                const px = currentPos.x + Math.cos(ang) * radius;
+                const py = currentPos.y;
+                const pz = currentPos.z + Math.sin(ang) * radius;
+
+                const norm = new Vector3(Math.cos(ang), 0, Math.sin(ang));
+                points.push(new RenderablePoint(new Vector3(px, py, pz), norm, leafColor, "stem"));
+            }
+
+            if (i === 10 || i === 20) {
+                const leafSide = (i === 10) ? 1 : -1;
+                const leafLen = 0.25;
+                const leafWidth = 0.095;
+
+                for (let lu = 0; lu < 14; lu++) {
+                    for (let lv = 0; lv < 14; lv++) {
+                        const ltu = lu / 14;
+                        const ltv = (lv / 14 - 0.5) * 2;
+
+                        const lx = currentPos.x + leafSide * (ltu * leafLen);
+                        const ly = currentPos.y - Math.sin(ltu * Math.PI * 0.5) * 0.06;
+                        const lz = currentPos.z + ltv * (Math.sin(ltu * Math.PI) * leafWidth);
+
+                        const norm = new Vector3(0, -1, leafSide * 0.5).normalize();
+                        points.push(new RenderablePoint(new Vector3(lx, ly, lz), norm, leafColor.multiplyScalar(0.9), "leaf"));
+                    }
+                }
+            }
+        }
+        return points;
+    }
+
+    generateVase(center, height, topRadius, bellyRadius, vaseColor) {
+        const points = [];
+        const rings = 45;
+        const facets = 45;
+
+        for (let r = 0; r <= rings; r++) {
+            const t = r / rings;
+            const y = center.y + t * height;
+
+            let profileRadius = topRadius;
+            if (t < 0.25) {
+                profileRadius = topRadius - Math.sin((t / 0.25) * Math.PI) * 0.05;
+            } else if (t < 0.85) {
+                const bt = (t - 0.25) / 0.60;
+                profileRadius = (topRadius - 0.05) + Math.sin(bt * Math.PI) * (bellyRadius - topRadius + 0.05);
+            } else {
+                const ft = (t - 0.85) / 0.15;
+                profileRadius = bellyRadius * 0.7 + ft * 0.06;
+            }
+
+            for (let f = 0; f < facets; f++) {
+                const angle = (f / facets) * Math.PI * 2;
+                const ribEffect = 1.0 + 0.05 * Math.cos(angle * 12);
+                const rad = profileRadius * ribEffect;
+
+                const px = center.x + Math.cos(angle) * rad;
+                const py = y;
+                const pz = center.z + Math.sin(angle) * rad;
+
+                const norm = new Vector3(Math.cos(angle), 0.2, Math.sin(angle)).normalize();
+                const glassHighlight = 0.6 + 0.4 * Math.pow(Math.abs(Math.cos(angle * 3)), 4);
+                const col = vaseColor.multiplyScalar(glassHighlight);
+
+                points.push(new RenderablePoint(new Vector3(px, py, pz), norm, col, "vase"));
+            }
+        }
+        return points;
+    }
+
+    buildFullBouquetScene() {
+        let allPoints = [];
+
+        const roseRed = new ColorRGB(235, 55, 115);
+        const roseAccent = new ColorRGB(255, 160, 195);
+        const purpleLila = new ColorRGB(175, 95, 235);
+        const purpleAccent = new ColorRGB(230, 175, 255);
+        const yellowSun = new ColorRGB(255, 195, 50);
+        const orangeSun = new ColorRGB(240, 110, 45);
+        const discDark = new ColorRGB(85, 45, 25);
+        const tulipOrange = new ColorRGB(255, 115, 65);
+        const leafGreen = new ColorRGB(65, 175, 105);
+        const vaseBlue = new ColorRGB(105, 175, 235);
+
+        const heads = [
+            { type: "rose", pos: new Vector3(0.0, -0.48, 0.05), r: 0.26, c1: roseRed, c2: roseAccent },
+            { type: "rose", pos: new Vector3(-0.32, -0.36, 0.12), r: 0.22, c1: purpleLila, c2: purpleAccent },
+            { type: "sunflower", pos: new Vector3(0.32, -0.32, 0.08), r: 0.28, c1: yellowSun, c2: discDark },
+            { type: "tulip", pos: new Vector3(-0.16, -0.18, 0.22), r: 0.18, c1: tulipOrange, c2: null },
+            { type: "rose", pos: new Vector3(0.18, -0.16, 0.20), r: 0.20, c1: roseRed, c2: roseAccent },
+            { type: "tulip", pos: new Vector3(-0.42, -0.08, -0.06), r: 0.17, c1: purpleLila, c2: null },
+            { type: "sunflower", pos: new Vector3(0.42, -0.06, -0.05), r: 0.24, c1: orangeSun, c2: discDark },
+            { type: "rose", pos: new Vector3(0.0, -0.32, -0.18), r: 0.24, c1: purpleLila, c2: purpleAccent }
+        ];
+
+        heads.forEach(h => {
+            if (h.type === "rose") {
+                allPoints = allPoints.concat(this.generateRoseHead(h.pos, h.r, h.c1, h.c2));
+            } else if (h.type === "sunflower") {
+                allPoints = allPoints.concat(this.generateSunflowerHead(h.pos, h.r, h.c1, h.c2));
+            } else if (h.type === "tulip") {
+                allPoints = allPoints.concat(this.generateTulipHead(h.pos, h.r, h.c1));
+            }
+
+            const stemEnd = new Vector3(h.pos.x * 0.2, 0.25, h.pos.z * 0.2);
+            allPoints = allPoints.concat(this.generateStemAndLeaves(h.pos, stemEnd, 0.016, leafGreen));
+        });
+
+        const vaseCenter = new Vector3(0.0, 0.22, 0.0);
+        allPoints = allPoints.concat(this.generateVase(vaseCenter, 0.68, 0.22, 0.34, vaseBlue));
+
+        return allPoints;
+    }
+}
+// ============================================================================
+// SECTION 5: SOBEL FILTER & RASTERIZER PIPELINE ENGINE
+// ============================================================================
+class AsciiRendererEngine {
+    constructor(viewportElement) {
+        this.viewport = viewportElement;
+        this.generator = new SceneGenerator();
+        this.points = this.generator.buildFullBouquetScene();
+
+        this.cols = COLS;
+        this.rows = ROWS;
+
+        this.zBuffer = new Float32Array(this.cols * this.rows);
+        this.lumBuffer = new Float32Array(this.cols * this.rows);
+        this.colorBuffer = new Array(this.cols * this.rows);
+
+        this.rotationY = 0;
+        this.rotationX = 0.12;
+        this.autoRotate = true;
+        this.useSobelEdges = true;
+
+        this.lightDir = new Vector3(-0.4, -0.8, -0.5).normalize();
+        this.ambientLight = 0.35;
+    }
+
+    clearBuffers() {
+        this.zBuffer.fill(-Infinity);
+        this.lumBuffer.fill(0);
+        this.colorBuffer.fill(null);
+    }
+
+    applySobelFilter(x, y, idx, lum) {
+        const l  = x > 0 ? this.lumBuffer[idx - 1] : lum;
+        const r  = x < this.cols - 1 ? this.lumBuffer[idx + 1] : lum;
+        const u  = y > 0 ? this.lumBuffer[idx - this.cols] : lum;
+        const d  = y < this.rows - 1 ? this.lumBuffer[idx + this.cols] : lum;
+        const ul = (x > 0 && y > 0) ? this.lumBuffer[idx - this.cols - 1] : lum;
+        const ur = (x < this.cols - 1 && y > 0) ? this.lumBuffer[idx - this.cols + 1] : lum;
+        const dl = (x > 0 && y < this.rows - 1) ? this.lumBuffer[idx + this.cols - 1] : lum;
+        const dr = (x < this.cols - 1 && y < this.rows - 1) ? this.lumBuffer[idx + this.cols + 1] : lum;
+
+        const gx = (ur + 2 * r + dr) - (ul + 2 * l + dl);
+        const gy = (dl + 2 * d + dr) - (ul + 2 * u + ur);
+        const edgeMag = Math.hypot(gx, gy);
+
+        if (edgeMag > 0.24) {
+            const angle = (Math.atan2(gy, gx) * (180 / Math.PI) + 180) % 180;
+            if (angle < 22.5 || angle >= 157.5) return "|";
+            if (angle < 67.5) return "/";
+            if (angle < 112.5) return "-";
+            return "\\";
+        }
+        const charIdx = Math.min(ASCII_CHAR_RAMP.length - 1, Math.max(1, Math.floor(lum * ASCII_CHAR_RAMP.length)));
+        return ASCII_CHAR_RAMP[charIdx];
+    }
+
+    renderFrame(timestamp) {
+        if (this.autoRotate) {
+            this.rotationY = timestamp * 0.00095;
+            this.rotationX = 0.12 + Math.sin(timestamp * 0.0006) * 0.08;
+        }
+
+        this.clearBuffers();
+
+        const mat = new Matrix4()
+            .rotateX(this.rotationX)
+            .rotateY(this.rotationY);
+
+        const fov = 2.35;
+        const aspect = this.cols / this.rows;
+
+        for (let i = 0; i < this.points.length; i++) {
+            const pt = this.points[i];
+
+            let localPos = pt.pos.clone();
+            if (pt.type !== "vase") {
+                const sway = Math.sin(timestamp * 0.0018 + localPos.y * 3.5) * 0.02;
+                localPos.x += sway;
+                localPos.y += Math.cos(timestamp * 0.0014 + localPos.x * 4.0) * 0.008;
+            }
+
+            const worldPos = mat.transformVector(localPos);
+            const worldNorm = mat.transformVector(pt.norm).normalize();
+
+            const dot = Math.max(0, worldNorm.dot(this.lightDir.scale(-1)));
+            const intensity = Math.min(1.0, this.ambientLight + dot * 0.65);
+
+            const depth = worldPos.z + fov;
+            if (depth <= 0.2) continue;
+
+            const scale = 1.45 / depth;
+            const screenX = Math.floor((worldPos.x * scale * (0.55 * aspect) + 0.5) * this.cols);
+            const screenY = Math.floor((worldPos.y * scale + 0.52) * this.rows);
+
+            if (screenX >= 0 && screenX < this.cols && screenY >= 0 && screenY < this.rows) {
+                const index = screenY * this.cols + screenX;
+                if (worldPos.z > this.zBuffer[index]) {
+                    this.zBuffer[index] = worldPos.z;
+
+                    const finalColor = pt.color.multiplyScalar(intensity * (depth * 0.45));
+                    this.colorBuffer[index] = finalColor;
+                    this.lumBuffer[index] = (0.299 * finalColor.r + 0.587 * finalColor.g + 0.114 * finalColor.b) / 255;
+                }
+            }
+        }
+
+        let htmlOutput = "";
+
+        for (let y = 0; y < this.rows; y++) {
+            for (let x = 0; x < this.cols; x++) {
+                const idx = y * this.cols + x;
+                const color = this.colorBuffer[idx];
+
+                if (!color || this.lumBuffer[idx] <= 0.02) {
+                    htmlOutput += " ";
+                    continue;
+                }
+
+                const lum = this.lumBuffer[idx];
+                let char = " ";
+
+                if (this.useSobelEdges) {
+                    char = this.applySobelFilter(x, y, idx, lum);
+                } else {
+                    const charIdx = Math.min(ASCII_CHAR_RAMP.length - 1, Math.max(1, Math.floor(lum * ASCII_CHAR_RAMP.length)));
+                    char = ASCII_CHAR_RAMP[charIdx];
+                }
+
+                htmlOutput += `<span style="color:rgb(${color.r},${color.g},${color.b})">${char}</span>`;
+            }
+            htmlOutput += "\n";
+        }
+
+        this.viewport.innerHTML = htmlOutput;
+    }
+}
+// ============================================================================
+// SECTION 6: INTERACTIVE UI CONTROLS & EVENT CONTROLLERS
+// ============================================================================
+class ApplicationController {
+    constructor(engine) {
+        this.engine = engine;
+        this.initEventListeners();
+    }
+
+    initEventListeners() {
+        const btnToggleRot = document.getElementById("btn-toggle-rot");
+        if (btnToggleRot) {
+            btnToggleRot.addEventListener("click", () => {
+                this.engine.autoRotate = !this.engine.autoRotate;
+                btnToggleRot.textContent = this.engine.autoRotate ? "Pauzeer Rotatie" : "Hervat Rotatie";
+            });
+        }
+
+        const btnToggleSobel = document.getElementById("btn-toggle-sobel");
+        if (btnToggleSobel) {
+            btnToggleSobel.addEventListener("click", () => {
+                this.engine.useSobelEdges = !this.engine.useSobelEdges;
+                btnToggleSobel.textContent = this.engine.useSobelEdges ? "Uitschakelen Sobel Randen" : "Inschakelen Sobel Randen";
+            });
+        }
+
+        const sceneSelect = document.getElementById("scene-select");
+        if (sceneSelect) {
+            sceneSelect.addEventListener("change", (e) => {
+                const val = e.target.value;
+                const gen = this.engine.generator;
+                if (val === "full_bouquet") {
+                    this.engine.points = gen.buildFullBouquetScene();
+                } else if (val === "rose_garden") {
+                    this.engine.points = gen.generateRoseHead(new Vector3(0, 0, 0), 0.45, new ColorRGB(240, 40, 110), new ColorRGB(255, 170, 200), 40);
+                } else if (val === "sunflower_field") {
+                    this.engine.points = gen.generateSunflowerHead(new Vector3(0, 0, 0), 0.50, new ColorRGB(255, 200, 40), new ColorRGB(90, 45, 20));
+                } else if (val === "tulip_collection") {
+                    this.engine.points = gen.generateTulipHead(new Vector3(-0.2, 0, 0), 0.35, new ColorRGB(255, 115, 65))
+                        .concat(gen.generateTulipHead(new Vector3(0.2, 0, 0), 0.35, new ColorRGB(180, 80, 240)));
+                } else if (val === "wildflower_mix") {
+                    this.engine.points = gen.generateRoseHead(new Vector3(-0.25, 0, 0), 0.3, new ColorRGB(220, 80, 140), new ColorRGB(255, 180, 210), 20)
+                        .concat(gen.generateSunflowerHead(new Vector3(0.25, 0, 0), 0.3, new ColorRGB(255, 180, 50), new ColorRGB(80, 40, 20)));
+                }
+            });
+        }
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    const viewport = document.getElementById("ascii-viewport");
+    const engine = new AsciiRendererEngine(viewport);
+    const controller = new ApplicationController(engine);
+
+    function loop(timestamp) {
+        engine.renderFrame(timestamp);
+        requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>

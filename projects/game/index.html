@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Het Grote Avontuur van [Naam]</title>
+  <style>
+    :root {
+      --bg-color: #0d1117;
+      --term-bg: #161b22;
+      --border-color: #30363d;
+      --text-main: #3fb950;
+      --text-highlight: #ffea00;
+      --accent-color: #58a6ff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: 'Courier New', Courier, monospace;
+      margin: 0;
+      padding: 15px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .terminal {
+      background-color: var(--term-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.7);
+      width: 100%;
+      max-width: 600px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .terminal-header {
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 10px;
+      font-size: 0.9rem;
+      color: #8b949e;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    #story-text {
+      min-height: 140px;
+      font-size: 1rem;
+      line-height: 1.5;
+      color: #c9d1d9;
+      white-space: pre-wrap;
+    }
+
+    .highlight {
+      color: var(--text-highlight);
+      font-weight: bold;
+    }
+
+    .options-container {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    button.choice-btn {
+      background-color: #21262d;
+      border: 1px solid var(--border-color);
+      color: var(--accent-color);
+      padding: 12px 16px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.2s ease;
+    }
+
+    button.choice-btn:hover {
+      background-color: #30363d;
+      border-color: var(--accent-color);
+      transform: translateY(-1px);
+    }
+
+    button.choice-btn:active {
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+<div class="terminal">
+  <div class="terminal-header">
+    <span>> AVONTUUR_OS v1.0</span>
+    <span>STATUS: ACTIEF</span>
+  </div>
+  
+  <div id="story-text">Laden...</div>
+  
+  <div id="options" class="options-container"></div>
+</div>
+
+<script>
+  // Spel-data met keuzes en verhaallijnen
+  const storyNodes = {
+    start: {
+      text: "Je loopt door het gezellige stadscentrum. Het is koud, maar de sfeer zit er goed in. Plots ruik je de heerlijke geur van verse warme wafels bij een kraampje.\n\nWat doe je?",
+      choices: [
+        { text: "1. Koop direct 2 wafels met extra veel slagroom.", target: "wafels" },
+        { text: "2. Negeer de geur, want je zit in een strenge 'gezonde fase'.", target: "gezond" },
+        { text: "3. Inspecteer het kraampje argwanend op zoek naar insider-korting.", target: "geheim" }
+      ]
+    },
+    wafels: {
+      text: "Je neemt een gigantische hap. De slagroom belandt niet alleen in je mond, maar ook op je neus. Een voorbijganger kijkt je aan en begint te lachen.\n\nUit schrik roep je heel hard: 'DIT IS MODE, GEEN SLAGROOM!'",
+      choices: [
+        { text: "1. Ren snel een kledingwinkel in om de 'mode' af te vegen.", target: "winkel" },
+        { text: "2. Blijf vol zelfvertrouwen staan en eet de tweede wafel op.", target: "heldin" }
+      ]
+    },
+    gezond: {
+      text: "Je loopt streng door, maar na 10 meter struikel je over een denkbeeldige stoeptegel. Je probeert het op te vangen met een elegante dansmove, maar iedereen zag het.\n\nConclusie: Wafels hadden dit voorkomen.",
+      choices: [
+        { text: "1. Keer direct om en haal alsnog die wafel.", target: "wafels" },
+        { text: "2. Doe alsof er niets is gebeurd en zoek een rustig bankje op.", target: "bankje" }
+      ]
+    },
+    geheim: {
+      text: "Je sluipt naar de bakker en geeft het geheime wachtwoord (het mysterieuze geluid dat je altijd maakt als je trek hebt). De bakker kijkt je geschokt aan en overhandigt je de Gouden Wafel.",
+      choices: [
+        { text: "1. Vier de overwinning met een vreugdedansje.", target: "heldin" }
+      ]
+    },
+    winkel: {
+      text: "In de winkel spiegel je jezelf. De slagroom vormt een perfecte kerstman-baard. De winkelbediende vraagt of je de nieuwe wintercollectie komt presenteren.\n\nEINDRESULTAAT: Je bent per ongeluk een influencer geworden!",
+      choices: [
+        { text: "🔄 Opnieuw spelen", target: "start" }
+      ]
+    },
+    heldin: {
+      text: "Je eet de wafel op als een absolute baas. Iedereen in de straat klapt spontaan voor je aura van pure verfijning en honger.\n\nEINDRESULTAAT: Maximale score behaald! De dag is van jou.",
+      choices: [
+        { text: "🔄 Opnieuw spelen", target: "start" }
+      ]
+    },
+    bankje: {
+      text: "Je gaat op het bankje zitten. Een duif komt naast je zitten en kijkt je oordelend aan alsof hij weet dat je eigenlijk die wafel wilde.\n\nEINDRESULTAAT: Je hebt verloren van een duif.",
+      choices: [
+        { text: "🔄 Opnieuw proberen", target: "start" }
+      ]
+    }
+  };
+
+  function renderNode(nodeKey) {
+    const node = storyNodes[nodeKey];
+    const storyTextDiv = document.getElementById("story-text");
+    const optionsDiv = document.getElementById("options");
+
+    storyTextDiv.innerText = node.text;
+    optionsDiv.innerHTML = "";
+
+    node.choices.forEach(choice => {
+      const btn = document.createElement("button");
+      btn.className = "choice-btn";
+      btn.innerText = choice.text;
+      btn.onclick = () => renderNode(choice.target);
+      optionsDiv.appendChild(btn);
+    });
+  }
+
+  // Start het spel
+  renderNode("start");
+</script>
+
+</body>
+</html>
